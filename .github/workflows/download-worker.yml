@@ -1,0 +1,97 @@
+
+name: JARVIS Download Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Download job ID"
+        required: true
+        type: string
+      source_url:
+        description: "Authorized media source URL"
+        required: true
+        type: string
+      media_title:
+        description: "Media title"
+        required: true
+        type: string
+      quality:
+        description: "Requested quality"
+        required: true
+        type: string
+        default: "720p"
+      delivery_jid:
+        description: "Destination WhatsApp JID"
+        required: true
+        type: string
+      requested_by:
+        description: "Requester identifier"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: jarvis-download-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  download-and-deliver:
+    name: Download and Deliver
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install worker dependencies
+        run: npm ci
+
+      - name: Validate worker configuration
+        env:
+          RAILWAY_DELIVERY_URL: ${{ secrets.RAILWAY_DELIVERY_URL }}
+          RAILWAY_DELIVERY_TOKEN: ${{ secrets.RAILWAY_DELIVERY_TOKEN }}
+        run: |
+          test -n "$RAILWAY_DELIVERY_URL" || {
+            echo "Missing RAILWAY_DELIVERY_URL"
+            exit 1
+          }
+
+          test -n "$RAILWAY_DELIVERY_TOKEN" || {
+            echo "Missing RAILWAY_DELIVERY_TOKEN"
+            exit 1
+          }
+
+      - name: Run download worker
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          SOURCE_URL: ${{ inputs.source_url }}
+          MEDIA_TITLE: ${{ inputs.media_title }}
+          QUALITY: ${{ inputs.quality }}
+          DELIVERY_JID: ${{ inputs.delivery_jid }}
+          REQUESTED_BY: ${{ inputs.requested_by }}
+          RAILWAY_DELIVERY_URL: ${{ secrets.RAILWAY_DELIVERY_URL }}
+          RAILWAY_DELIVERY_TOKEN: ${{ secrets.RAILWAY_DELIVERY_TOKEN }}
+        run: |
+          node .github/scripts/download-worker.mjs
+
+      - name: Cleanup temporary files
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/jarvis-download"
+          echo "Temporary worker files cleaned."
